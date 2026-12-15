@@ -1,4 +1,4 @@
-import * as store from './store.js?v=20261215213834';
+import * as store from './store.js?v=20261215214640';
 
 /* 용돈 기록 — 화면 로직 */
 const $ = (s) => document.querySelector(s);

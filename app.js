@@ -65,12 +65,17 @@ function render() {
   const txs = monthTxs();
   const extra = txs.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
   const spent = txs.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-  const totalIn = extra;
+  // 남은 용돈은 누적: 보고 있는 달 이전의 모든 내역에서 넘어온 돈 + 이번 달
+  const carry = state.db.transactions
+    .filter((t) => t.memberId === state.memberId && t.date < state.month + '-01')
+    .reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
+  const totalIn = carry + extra;
   const remain = totalIn - spent;
 
   $('#remain').textContent = won(remain);
   $('#remain').classList.toggle('minus', remain < 0);
-  $('#incomeTotal').textContent = won(totalIn);
+  $('#carryOver').textContent = won(carry);
+  $('#incomeTotal').textContent = won(extra);
   $('#expenseTotal').textContent = won(spent);
   const pct = totalIn > 0 ? Math.min(100, (spent / totalIn) * 100) : spent > 0 ? 100 : 0;
   $('#barFill').style.width = pct + '%';

@@ -1,4 +1,4 @@
-import * as store from './store.js?v=20261215205454';
+import * as store from './store.js?v=20261215205657';
 
 /* 용돈 기록 — 화면 로직 */
 const $ = (s) => document.querySelector(s);
@@ -396,6 +396,10 @@ $('#loginBtn').onclick = async () => {
   $('#loginErr').textContent = '';
   try {
     await store.signIn();
+    // 로그인은 됐는데 화면이 안 바뀌는 경우 대비: 잠시 후 새로고침
+    setTimeout(() => {
+      if ($('#app').hidden && store.isSignedIn()) location.reload();
+    }, 2000);
   } catch (err) {
     console.error(err);
     $('#loginErr').textContent = '로그인하지 못했어요: ' + (err.code || err.message);

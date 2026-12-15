@@ -86,6 +86,9 @@ export async function signIn() {
     }
   }
 }
+export function isSignedIn() {
+  return !!auth.currentUser;
+}
 export function logOut() {
   return signOut(auth);
 }

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f2f4f6" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="용돈" />
+  <title>용돈 기록</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="app" hidden>
+    <header class="top">
+      <div class="members" id="members" role="tablist"></div>
+      <button class="icon-btn" id="openSettings" aria-label="설정">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </header>
+
+    <div class="month-nav">
+      <button class="icon-btn" id="prevMonth" aria-label="이전 달">‹</button>
+      <span id="monthLabel"></span>
+      <button class="icon-btn" id="nextMonth" aria-label="다음 달">›</button>
+    </div>
+
+    <section class="card summary">
+      <div class="label">남은 용돈</div>
+      <div class="big" id="remain"></div>
+      <div class="bar"><div id="barFill"></div></div>
+      <div class="rows">
+        <div><span>받은 돈</span><b id="incomeTotal"></b></div>
+        <div><span>쓴 돈</span><b id="expenseTotal"></b></div>
+      </div>
+    </section>
+
+    <section class="actions">
+      <label class="action primary" for="fileInput">
+        <span class="emoji">📷</span><span>캡처로 추가</span>
+      </label>
+      <input type="file" id="fileInput" accept="image/*" multiple hidden />
+      <button class="action" id="addExpense"><span class="emoji">✏️</span><span>지출 입력</span></button>
+      <button class="action" id="addIncome"><span class="emoji">💰</span><span>받은 돈</span></button>
+    </section>
+
+    <section class="card" id="catCard">
+      <h2>어디에 썼나</h2>
+      <div id="categories"></div>
+    </section>
+
+    <section class="card list-card">
+      <h2>내역</h2>
+      <div id="txList"></div>
+    </section>
+  </main>
+
+  <!-- 입력/수정 시트 -->
+  <dialog id="txSheet" class="sheet">
+    <form id="txForm" method="dialog">
+      <div class="sheet-head">
+        <h3 id="txSheetTitle">지출 입력</h3>
+        <button type="button" class="icon-btn" data-close>✕</button>
+      </div>
+      <div class="seg" id="typeSeg">
+        <button type="button" data-type="expense">쓴 돈</button>
+        <button type="button" data-type="income">받은 돈</button>
+      </div>
+      <label class="field"><span>금액</span>
+        <input id="fAmount" inputmode="numeric" placeholder="0" autocomplete="off" required />
+      </label>
+      <label class="field"><span id="fTitleLabel">항목</span>
+        <input id="fTitle" placeholder="예: GS25" autocomplete="off" />
+      </label>
+      <div class="field-row">
+        <label class="field"><span>날짜</span><input type="date" id="fDate" required /></label>
+        <label class="field"><span>시간</span><input type="time" id="fTime" step="1" /></label>
+      </div>
+      <label class="field"><span>분류</span><select id="fCategory"></select></label>
+      <label class="field"><span>메모</span><input id="fMemo" autocomplete="off" /></label>
+      <div class="sheet-foot">
+        <button type="button" class="btn danger" id="deleteTx" hidden>삭제</button>
+        <button type="submit" class="btn primary grow">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 캡처 읽기 시트 -->
+  <dialog id="ocrSheet" class="sheet tall">
+    <div class="sheet-head">
+      <h3>캡처에서 읽은 내역</h3>
+      <button type="button" class="icon-btn" data-close>✕</button>
+    </div>
+    <div id="ocrStatus" class="ocr-status"></div>
+    <div id="ocrList"></div>
+    <div class="sheet-foot">
+      <label class="btn" for="fileInput">사진 더 추가</label>
+      <button type="button" class="btn primary grow" id="ocrSave" disabled>저장</button>
+    </div>
+  </dialog>
+
+  <!-- 설정 시트 -->
+  <dialog id="settingsSheet" class="sheet">
+    <div class="sheet-head">
+      <h3>설정</h3>
+      <button type="button" class="icon-btn" data-close>✕</button>
+    </div>
+    <div id="settingsBody"></div>
+    <div class="sheet-foot">
+      <button type="button" class="btn" id="exportData">백업 받기</button>
+      <button type="button" class="btn primary grow" id="saveSettings">저장</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
+  <script src="ocr.js" defer></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

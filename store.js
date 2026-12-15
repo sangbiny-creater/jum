@@ -26,7 +26,9 @@ import {
 
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyADK9BwKnbV3KDmhBtb_6872zL6jXsWdHQ',
-  authDomain: 'brown-crab-jum.firebaseapp.com',
+  // 실제 사이트에서는 로그인 처리도 같은 주소에서 (public/__/auth/ 에 도우미 파일을 둠)
+  //  → 아이폰 홈 화면 앱처럼 다른 도메인 저장소를 못 쓰는 곳에서도 로그인이 됨
+  authDomain: location.hostname === 'jum.brown-crab.com' ? 'jum.brown-crab.com' : 'brown-crab-jum.firebaseapp.com',
   projectId: 'brown-crab-jum',
   storageBucket: 'brown-crab-jum.firebasestorage.app',
   messagingSenderId: '307831812237',
@@ -53,7 +55,15 @@ export function currentMemberId() {
   return me;
 }
 
-getRedirectResult(auth).catch((e) => console.warn(e));
+let redirectError = null;
+getRedirectResult(auth).catch((e) => {
+  console.warn(e);
+  redirectError = e;
+  authListeners.forEach((fn) => fn({ state: 'error', error: e }));
+});
+export function lastRedirectError() {
+  return redirectError;
+}
 onAuthStateChanged(auth, async (user) => {
   stopData();
   if (!user) {
@@ -76,6 +86,9 @@ onAuthStateChanged(auth, async (user) => {
 export async function signIn() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
+  // 홈 화면에 추가한 앱(standalone)은 팝업이 따로 떠서 결과가 안 돌아옴 → 같은 창에서 이동
+  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  if (standalone) return signInWithRedirect(auth, provider);
   try {
     await signInWithPopup(auth, provider);
   } catch (e) {

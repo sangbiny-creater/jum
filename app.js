@@ -1,4 +1,4 @@
-import * as store from './store.js?v=20261215215050';
+import * as store from './store.js?v=20261215215216';
 
 /* 용돈 기록 — 화면 로직 */
 const $ = (s) => document.querySelector(s);
@@ -407,6 +407,10 @@ $('#loginBtn').onclick = async () => {
 };
 store.onAuth(async (a) => {
   $('#boot').hidden = true;
+  if (a.state === 'error') {
+    $('#loginErr').textContent = '로그인하지 못했어요: ' + (a.error?.code || a.error?.message || '');
+    return;
+  }
   if (a.state !== 'signedIn') {
     state.db = null;
     $('#app').hidden = true;

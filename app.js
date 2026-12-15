@@ -1,4 +1,4 @@
-import * as store from './store.js?v=20261215202126';
+import * as store from './store.js?v=20261215205454';
 
 /* 용돈 기록 — 화면 로직 */
 const $ = (s) => document.querySelector(s);
@@ -17,7 +17,7 @@ const CAT_ICON = { 편의점: '🏪', 식비: '🍚', 카페: '☕', 교통: '�
 
 const state = {
   db: null,
-  memberId: localStorage.getItem('memberId') || 'sangbin',
+  memberId: null, // 보고 있는 사람 (로그인하면 본인)
   month: todayStr().slice(0, 7), // YYYY-MM
   editing: null,
   txType: 'expense',
@@ -62,13 +62,18 @@ function render() {
   const [y, mo] = state.month.split('-').map(Number);
   $('#monthLabel').textContent = `${y}년 ${mo}월`;
 
-  const txs = monthTxs();
-  const extra = txs.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const spent = txs.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
-  // 남은 용돈은 누적: 보고 있는 달 이전의 모든 내역에서 넘어온 돈 + 이번 달
-  const carry = state.db.transactions
-    .filter((t) => t.memberId === state.memberId && t.date < state.month + '-01')
-    .reduce((s, t) => s + (t.type === 'income' ? t.amount : -t.amount), 0);
+  // 본인: 내 내역으로 바로 계산 / 다른 사람: 그 사람이 저장한 월별 요약만 봄
+  const mine = state.memberId === state.db.me;
+  const months = mine
+    ? store.buildSummary(state.db.transactions)
+    : state.db.summaries[state.memberId]?.months || {};
+  const cur = months[state.month] || { income: 0, expense: 0, cats: {} };
+  const extra = cur.income;
+  const spent = cur.expense;
+  // 남은 용돈은 누적: 보고 있는 달 이전의 모든 달에서 넘어온 돈 + 이번 달
+  const carry = Object.entries(months)
+    .filter(([k]) => k < state.month)
+    .reduce((s, [, v]) => s + v.income - v.expense, 0);
   const totalIn = carry + extra;
   const remain = totalIn - spent;
 
@@ -82,9 +87,7 @@ function render() {
   $('#barFill').classList.toggle('over', remain < 0);
 
   // 분류별
-  const byCat = {};
-  txs.filter((t) => t.type === 'expense').forEach((t) => (byCat[t.category || '기타'] = (byCat[t.category || '기타'] || 0) + t.amount));
-  const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const cats = Object.entries(cur.cats || {}).sort((a, b) => b[1] - a[1]);
   $('#catCard').hidden = cats.length === 0;
   $('#categories').innerHTML = cats
     .map(
@@ -93,7 +96,11 @@ function render() {
     )
     .join('');
 
-  // 내역
+  // 입력 버튼·내역은 본인 화면에서만
+  $('.actions').hidden = !mine;
+  $('.list-card').hidden = !mine;
+  if (!mine) return;
+  const txs = monthTxs();
   if (!txs.length) {
     $('#txList').innerHTML = `<div class="empty">이번 달 기록이 없어요.<br/>캡처를 올리거나 직접 입력해 보세요.</div>`;
     return;
@@ -122,7 +129,6 @@ $('#members').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-id]');
   if (!b) return;
   state.memberId = b.dataset.id;
-  localStorage.setItem('memberId', state.memberId);
   render();
 });
 function shiftMonth(delta) {
@@ -362,31 +368,59 @@ $('#ocrSheet').addEventListener('close', () => {
 
 // ---------- 설정 ----------
 $('#openSettings').onclick = () => {
-  $('#settingsBody').innerHTML = state.db.members
-    .map(
-      (m) => `<div class="setting-member" data-id="${m.id}">
-        <label class="field"><span>이름</span><input data-k="name" value="${esc(m.name)}" /></label>
-      </div>`
-    )
-    .join('');
+  const m = state.db.members.find((x) => x.id === state.db.me);
+  $('#settingsBody').innerHTML = `<div class="setting-member" data-id="${m.id}">
+      <label class="field"><span>내 이름</span><input data-k="name" value="${esc(m.name)}" /></label>
+      <p class="field signed-as">${esc(state.email || '')} 로 로그인됨</p>
+    </div>`;
   $('#settingsSheet').showModal();
 };
 $('#saveSettings').onclick = async () => {
   try {
-    for (const row of document.querySelectorAll('.setting-member')) {
-      await store.updateMember(row.dataset.id, { name: row.querySelector('[data-k=name]').value });
-    }
+    const row = document.querySelector('.setting-member');
+    await store.updateMember(row.dataset.id, { name: row.querySelector('[data-k=name]').value });
     $('#settingsSheet').close();
-    await reload();
     toast('설정을 저장했어요');
   } catch (err) {
     toast(err.message);
   }
 };
+$('#logout').onclick = async () => {
+  if (!confirm('로그아웃할까요?')) return;
+  $('#settingsSheet').close();
+  await store.logOut();
+};
 
-// ---------- 시작 ----------
-$('#app').hidden = false;
-reload().catch((err) => toast('불러오지 못했어요: ' + err.message));
+// ---------- 로그인 / 시작 ----------
+$('#loginBtn').onclick = async () => {
+  $('#loginErr').textContent = '';
+  try {
+    await store.signIn();
+  } catch (err) {
+    console.error(err);
+    $('#loginErr').textContent = '로그인하지 못했어요: ' + (err.code || err.message);
+  }
+};
+store.onAuth(async (a) => {
+  $('#boot').hidden = true;
+  if (a.state !== 'signedIn') {
+    state.db = null;
+    $('#app').hidden = true;
+    $('#login').hidden = false;
+    $('#loginErr').textContent =
+      a.state === 'denied' ? `${a.email} 계정은 등록되지 않았어요. 등록된 구글 계정으로 로그인해 주세요.` : '';
+    return;
+  }
+  state.email = a.email;
+  state.memberId = a.memberId;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  try {
+    await reload();
+  } catch (err) {
+    toast('불러오지 못했어요: ' + err.message);
+  }
+});
 
 $('#exportData').onclick = () => {
   const blob = new Blob([JSON.stringify(state.db, null, 2)], { type: 'application/json' });

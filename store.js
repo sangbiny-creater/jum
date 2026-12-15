@@ -1,11 +1,22 @@
-// 데이터 저장소 — Firebase Firestore (프로젝트 brown-crab-jum)
-// 공개돼도 괜찮은 값이에요. 누가 읽고 쓸지는 firestore.rules 가 정함.
+// 데이터 저장소 + 로그인 — Firebase (프로젝트 brown-crab-jum)
+// 공개돼도 괜찮은 값이에요. 누가 무엇을 읽고 쓸지는 firestore.rules 가 정함.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import {
+  getAuth,
+  onAuthStateChanged,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   initializeFirestore,
   persistentLocalCache,
   collection,
   doc,
+  query,
+  where,
   onSnapshot,
   writeBatch,
   setDoc,
@@ -22,44 +33,161 @@ const FIREBASE_CONFIG = {
   appId: '1:307831812237:web:9d81f35ce85a4adb09f2c4',
 };
 
-const DEFAULT_MEMBERS = [
-  { id: 'sangbin', name: '최상빈' },
-  { id: 'jumi', name: '정주미' },
+// 로그인할 수 있는 계정 (firestore.rules 의 목록과 같아야 함)
+export const MEMBERS = [
+  { id: 'sangbin', name: '최상빈', email: 'sangbiny@gmail.com' },
+  { id: 'jumi', name: '정주미', email: 'claudia.jeong64@gmail.com' },
 ];
 
-const fs = initializeFirestore(initializeApp(FIREBASE_CONFIG), { localCache: persistentLocalCache() });
+const app = initializeApp(FIREBASE_CONFIG);
+const auth = getAuth(app);
+const fs = initializeFirestore(app, { localCache: persistentLocalCache() });
 
+// ---------- 로그인 ----------
+let me = null; // 로그인한 참여자 id
+const authListeners = new Set();
+export function onAuth(fn) {
+  authListeners.add(fn);
+}
+export function currentMemberId() {
+  return me;
+}
+
+getRedirectResult(auth).catch((e) => console.warn(e));
+onAuthStateChanged(auth, async (user) => {
+  stopData();
+  if (!user) {
+    me = null;
+    authListeners.forEach((fn) => fn({ state: 'signedOut' }));
+    return;
+  }
+  const member = MEMBERS.find((m) => m.email === (user.email || '').toLowerCase());
+  if (!member) {
+    const email = user.email;
+    await signOut(auth);
+    authListeners.forEach((fn) => fn({ state: 'denied', email }));
+    return;
+  }
+  me = member.id;
+  startData();
+  authListeners.forEach((fn) => fn({ state: 'signedIn', memberId: me, email: user.email }));
+});
+
+export async function signIn() {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    await signInWithPopup(auth, provider);
+  } catch (e) {
+    if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, provider);
+    } else if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') {
+      throw e;
+    }
+  }
+}
+export function logOut() {
+  return signOut(auth);
+}
+
+// ---------- 데이터 ----------
 let members = null;
-let transactions = null;
+let transactions = null; // 내 내역만
+let summaries = null; // { memberId: { months: { 'YYYY-MM': { income, expense, cats } } } }
+let unsubs = [];
+let lastSummaryJson = null;
 const listeners = new Set();
-let readyResolve, readyReject;
-const ready = new Promise((res, rej) => ((readyResolve = res), (readyReject = rej)));
-const onError = (e) => {
+let ready, readyResolve, readyReject;
+function resetReady() {
+  ready = new Promise((res, rej) => ((readyResolve = res), (readyReject = rej)));
+  ready.catch(() => {});
+}
+resetReady();
+
+function onError(e) {
   console.error(e);
   readyReject(new Error(e.code === 'permission-denied' ? '접근 권한이 없어요' : '연결 오류'));
-};
+}
 
 function emit() {
-  if (!members || !transactions) return;
+  if (!members || !transactions || !summaries) return;
   readyResolve();
   const db = snapshot();
   listeners.forEach((fn) => fn(db));
 }
 function snapshot() {
-  return { members: members.map((m) => ({ ...m })), transactions: transactions.map((t) => ({ ...t })) };
+  return {
+    me,
+    members: members.map((m) => ({ ...m })),
+    transactions: transactions.map((t) => ({ ...t })),
+    summaries: JSON.parse(JSON.stringify(summaries)),
+  };
 }
 
-onSnapshot(collection(fs, 'members'), (s) => {
-  const stored = Object.fromEntries(s.docs.map((d) => [d.id, d.data()]));
-  members = DEFAULT_MEMBERS.map((m) => ({ ...m, ...(stored[m.id] || {}) }));
-  emit();
-}, onError);
-onSnapshot(collection(fs, 'transactions'), (s) => {
-  transactions = s.docs.map((d) => ({ id: d.id, ...d.data() }));
-  emit();
-}, onError);
+// 내 내역 → 월별 요약 (다른 사람은 이것만 봄)
+export function buildSummary(txs) {
+  const months = {};
+  for (const t of txs) {
+    const k = t.date.slice(0, 7);
+    const m = (months[k] ||= { income: 0, expense: 0, cats: {} });
+    if (t.type === 'income') m.income += t.amount;
+    else {
+      m.expense += t.amount;
+      const c = t.category || '기타';
+      m.cats[c] = (m.cats[c] || 0) + t.amount;
+    }
+  }
+  return months;
+}
+function sortKeys(o) {
+  if (!o || typeof o !== 'object') return o;
+  return Object.fromEntries(Object.keys(o).sort().map((k) => [k, sortKeys(o[k])]));
+}
+async function syncMySummary() {
+  const months = sortKeys(buildSummary(transactions));
+  const json = JSON.stringify(months);
+  const stored = summaries?.[me] ? JSON.stringify(sortKeys(summaries[me].months || {})) : null;
+  if (json === stored || json === lastSummaryJson) return;
+  lastSummaryJson = json;
+  try {
+    await setDoc(doc(fs, 'summaries', me), { months, updatedAt: new Date().toISOString() });
+  } catch (e) {
+    lastSummaryJson = null;
+    console.error('요약 저장 실패', e);
+  }
+}
 
-/** 다른 사람이 바꾼 내용도 실시간으로 받음 */
+function startData() {
+  resetReady();
+  members = transactions = summaries = null;
+  lastSummaryJson = null;
+  unsubs.push(
+    onSnapshot(collection(fs, 'members'), (s) => {
+      const stored = Object.fromEntries(s.docs.map((d) => [d.id, d.data()]));
+      // 내 이름이 맨 앞
+      members = [...MEMBERS]
+        .sort((a, b) => (a.id === me ? -1 : b.id === me ? 1 : 0))
+        .map(({ id, name }) => ({ id, name, ...(stored[id] || {}) }));
+      emit();
+    }, onError),
+    onSnapshot(query(collection(fs, 'transactions'), where('memberId', '==', me)), (s) => {
+      transactions = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      emit();
+      if (summaries) syncMySummary();
+    }, onError),
+    onSnapshot(collection(fs, 'summaries'), (s) => {
+      summaries = Object.fromEntries(s.docs.map((d) => [d.id, d.data()]));
+      emit();
+      if (transactions) syncMySummary();
+    }, onError)
+  );
+}
+function stopData() {
+  unsubs.forEach((u) => u());
+  unsubs = [];
+  members = transactions = summaries = null;
+}
+
 export function onChange(fn) {
   listeners.add(fn);
 }
@@ -72,7 +200,7 @@ const TEXT_KEYS = ['time', 'title', 'method', 'category', 'memo', 'source'];
 function cleanTx(input) {
   const tx = {};
   if (input.memberId !== undefined) {
-    if (!DEFAULT_MEMBERS.some((m) => m.id === input.memberId)) throw new Error('잘못된 참여자');
+    if (input.memberId !== me) throw new Error('본인 내역만 입력할 수 있어요');
     tx.memberId = input.memberId;
   }
   if (input.type !== undefined) {
